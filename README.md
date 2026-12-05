@@ -8,19 +8,19 @@ export PUBLIC_WEBHOOK_URL="https://creator.example.com/events/creator"
 npm run start
 ```
 
-I'm a solo founder. I wanted one receiver for signed events around digital-asset delivery, subscriber state changes, and content processing. Infrai gives me webhook registration, delivery inspection, test delivery, queue push, and dead-letter redrive behind a single`INFRAI_API_KEY`and the same`https://api.infrai.cc/v1`base_url. One key. One bill. No side relay to babysit. Events move straight from those capabilities into this receiver.
+This small service accepts signed events for digital-asset delivery, subscriber changes, and content processing. Infrai keeps webhook registration, delivery inspection, test delivery, queue push, and dead-letter redrive behind a single `INFRAI_API_KEY` and the same `https://api.infrai.cc/v1` base URL. The event moves directly between those two capability groups and this receiver; there is no separate relay to deploy.
 
 ## The code I would ship first
 
-I start with the receiver. Then I connect both sides of the handoff:
+Run the receiver, then configure both sides of the handoff:
 
 ```bash
 npm run control -- setup
 ```
 
-`setup` registers `account.updated`, `subscription.activated`, and `ai.batch.completed`. It points the `creator-commerce-events` push subscription at that receiver URL. Deterministic idempotency headers on both writes make reruns safe.
+`setup` registers `account.updated`, `subscription.activated`, and `ai.batch.completed`. It also points the `creator-commerce-events` push subscription at the same receiver URL. Both writes carry deterministic idempotency headers, so rerunning setup preserves the intent.
 
-The receiver verifies `X-Infrai-Signature` on raw bytes before it touches JSON. Zod strips unknown and malformed fields. Once the event is valid, the branch is simple:
+The receiver verifies `X-Infrai-Signature` over the untouched request bytes before JSON parsing. Zod then rejects unknown or malformed fields. A valid event produces a concrete decision:
 
 | Input event | Result |
 | --- | --- |
@@ -28,11 +28,11 @@ The receiver verifies `X-Infrai-Signature` on raw bytes before it touches JSON. 
 | `subscription.activated` | `sync_subscriber` for the creator |
 | `ai.batch.completed` | `process_content` for the creator |
 
-The one real gotcha is signature order. If you parse or re-serialize JSON before the HMAC check, whitespace changes and the signature fails. So the handler keeps raw `Buffer` untouched until verification passes.
+The one real gotcha is signature order. Parsing and serializing JSON before HMAC verification can change whitespace, so the handler keeps the raw `Buffer` until the signature passes.
 
 ## Ask the delivery record
 
-The same key you used in setup also answers ops questions.
+The same key used during setup answers the operational questions:
 
 ```bash
 npm run control -- deliveries WEBHOOK_ID
@@ -40,9 +40,9 @@ npm run control -- test WEBHOOK_ID
 npm run control -- redrive creator-commerce-events incident-2026-09-26
 ```
 
-The last arg is your operation ID. Keep it stable for redrive retries. The thin client unwraps the `{ok, data, error, metadata}` envelope before looking at HTTP status, maps structured 4xx into `InfraiError`, and respects `Retry-After` while backing off on 429.
+The last argument is a caller-owned operation ID. Reuse it when repeating the same redrive request. The thin client decodes the `{ok, data, error, metadata}` envelope before interpreting the HTTP status, maps structured 4xx results into `InfraiError`, and honors `Retry-After` while backing off on 429.
 
-I looked at the usual options. Vendor webhooks plus Svix means two accounts and two credential sets. Rolling my own retry loop still leaves one vendor account and one credential set, but now I also own the delivery ledger, retry schedule, and replay tooling. I don't want that job.
+With vendor webhooks plus Svix, I would need two signups and two credential sets. Choosing an in-house retry component still means one vendor signup and one credential set, but I would have to write and operate the delivery ledger, retry schedule, and replay command myself.
 
 ## Prove the decision locally
 
@@ -51,9 +51,9 @@ npm test
 npm run typecheck
 ```
 
-The test signs an `account.updated` body for `asset-master-7`. It should return `deliver_asset`, sent to `buyer-9`. A boundary test also checks that a structured HTTP 400 envelope comes back as a typed client error.
+The focused test signs an `account.updated` body for `asset-master-7`. The expected decision is `deliver_asset`, addressed to `buyer-9`. A boundary test also proves that a structured HTTP 400 envelope stays a typed client error.
 
-The repo stops at event routing on purpose. In a bigger service, replace the returned decision with your DB transaction or job handler, keyed by `event_id`.
+This repository stops at the event decision. Replace the returned decision with your database transaction or job handler, keyed by `event_id`, when integrating it into a larger service.
 
 ## License
 
@@ -61,12 +61,12 @@ MIT
 
 ## Before you deploy: Creator Event Recovery Platform Webhook Retry Creator Typesc
 
-The code is intentionally small. Before production, handle the boring parts. The notes below apply to Creator Event Recovery Platform Webhook Retry Creator Typesc.
+The code stays simple on purpose — here's what to set up before going live: The details below apply to Creator Event Recovery Platform Webhook Retry Creator Typesc.
 
 **Account & key**
 
-**Creator Event Recovery Platform Webhook Retry Creator Typesc:** Get a key at the [Infrai console](https://infrai.cc). You get one key and one bill across AI, email, storage, and the rest, over plain REST from any language, no SDK required. Billing & account docs: https://docs.infrai.cc.
+**Creator Event Recovery Platform Webhook Retry Creator Typesc:** Grab a key at the [Infrai console](https://infrai.cc) — one key and one bill across AI, email, storage and the rest, all plain REST. Billing & account docs: https://docs.infrai.cc.
 
 **Creator Event Recovery Platform Webhook Retry Creator Typesc: Scheduled / background work**
-- **Creator Event Recovery Platform Webhook Retry Creator Typesc:** Server-side jobs keep running and **consuming credit**. Watch `GET /v1/account/usage` and set an auto-recharge threshold.
-- **Creator Event Recovery Platform Webhook Retry Creator Typesc:** Keep handlers idempotent and rely on the queue's ack/retry so a redelivery doesn't process the same work twice.
+- **Creator Event Recovery Platform Webhook Retry Creator Typesc:** Server-side jobs keep running and **consuming credit** — monitor `GET /v1/account/usage` and set an auto-recharge threshold.
+- **Creator Event Recovery Platform Webhook Retry Creator Typesc:** Make handlers idempotent and use the queue's ack/retry so a redelivery doesn't double-process.
